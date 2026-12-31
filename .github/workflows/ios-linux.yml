@@ -257,6 +257,7 @@ jobs:
       - uses: ./.github/actions/ios-linux
         with:
           plan: ${{ toJSON(needs.plan.outputs) }}
+          shaders: conformance
       - run: bash apps/conformance/generate.sh
       - name: Doctor
         run: '"$DAY_BIN" doctor --toolkit uikit'
@@ -271,7 +272,7 @@ jobs:
         working-directory: apps/conformance
         run: >-
           "$DAY_BIN" launch --target ios-uikit --skip-build --script dayscript/conformance.yaml
-          --device-slug iphone --env DAY_TEST_FAST=1 --env DAY_DIAG_NAV=1
+          --device-slug iphone --env DAY_TEST_FAST=1
       - name: Hold the results against the declared matrix
         run: |
           set -euo pipefail
@@ -359,6 +360,7 @@ jobs:
         with:
           plan: ${{ toJSON(needs.plan.outputs) }}
           build: "false"
+          shaders: showcase-${{ matrix.device.slug }}
       - uses: actions/download-artifact@v8
         with:
           name: showcase-app
@@ -382,11 +384,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends imagemagick >/dev/null
-          if ! MIN_COLORS=300 scripts/ci/validate-screenshots.sh showcase-src/build/day/screenshots >captures.txt; then
-            grep -v ' ok$' captures.txt || true
-            exit 1
-          fi
-          echo "$(wc -l <captures.txt) captures checked"
+          find showcase-src/build/day/screenshots -name '*.png' -print0 |
+            xargs -0 -P 4 -n 8 identify -format '%k %d/%f\n' >captures.txt
+          awk '$1 < 300 { print "::error::no page in " $2; blank = 1 }
+            END { print NR " captures checked"; exit blank || !NR }' captures.txt
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

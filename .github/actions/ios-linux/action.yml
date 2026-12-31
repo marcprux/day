@@ -15,6 +15,9 @@ inputs:
   simulator:
     description: Restore the iOS runtime and its devices, to run apps on.
     default: "true"
+  shaders:
+    description: Whose compiled shaders to keep between runs, for a job that runs an app.
+    default: ""
 
 runs:
   using: composite
@@ -54,6 +57,19 @@ runs:
       if: inputs.simulator == 'true'
       shell: bash
       run: scripts/ci/ios-linux/provision.sh translate
+    - name: Identify this runner's shaders
+      id: shaders
+      if: inputs.shaders != ''
+      shell: bash
+      run: scripts/ci/ios-linux/provision.sh shaders >> "$GITHUB_OUTPUT"
+    # Another suite's shaders for the same CPU are a start for a suite that has none yet.
+    - name: Cache the compiled shaders
+      if: inputs.shaders != ''
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/ios-linux-shaders
+        key: ${{ steps.shaders.outputs.key }}-${{ inputs.shaders }}
+        restore-keys: ${{ steps.shaders.outputs.key }}-
     - uses: actions/download-artifact@v8
       with:
         name: day-ios-linux

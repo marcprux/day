@@ -12,6 +12,7 @@
 #     provision.sh runtime               Apple's iOS runtime, cut down
 #     provision.sh devices               the devices the tests use, each booted once
 #     provision.sh translate             the runtime's most used code, translated for this CPU
+#     provision.sh shaders               the cache key of Mesa's compiled shaders, for $GITHUB_OUTPUT
 #     provision.sh cargo-env             the iOS cross-compile environment, for $GITHUB_ENV
 #
 # `host` runs in every job, and `translate` in those that boot a device. The other steps run when
@@ -142,7 +143,8 @@ host() {
   # not fit in it anyway. That step also leaves a load average behind that a boot would otherwise
   # wait out.
   if [ -n "${GITHUB_ENV:-}" ]; then
-    printf '%s\n' X86SIM_NO_AUTO_AOT=1 X86SIM_APP_AOT=0 X86SIM_MAX_LOAD=0 >>"$GITHUB_ENV"
+    printf '%s\n' X86SIM_NO_AUTO_AOT=1 X86SIM_APP_AOT=0 X86SIM_MAX_LOAD=0 \
+      MESA_SHADER_CACHE_DIR="$HOME/.cache/ios-linux-shaders" >>"$GITHUB_ENV"
   fi
   "$HOME/.local/bin/x86sim" version
 }
@@ -179,6 +181,18 @@ runtime() {
 # hosted runners have several, so each job makes its own (40 s) from the cached profiles.
 translate() {
   step x86sim aot --jc "$HOME/.cache/x86sim/jc-$RUNTIME_BUILD" update
+}
+
+# The key prefix of the shaders Mesa has compiled, for $GITHUB_OUTPUT. They are machine code for
+# this CPU, and a job without them stands still for seconds wherever a page draws something new.
+shaders() {
+  local cpu
+  cpu="$({
+    grep -m1 '^model name' /proc/cpuinfo
+    grep -m1 '^flags' /proc/cpuinfo
+    dpkg-query -W mesa-vulkan-drivers
+  } | sha256sum | cut -c1-12)"
+  echo "key=ios-linux-shaders-$X86SIM_VERSION-$RUNTIME_BUILD-$cpu-r$REVISION"
 }
 
 devices() {
@@ -227,10 +241,10 @@ aarch64-apple-ios iphoneos arm64-apple-ios
 TARGETS
 }
 
-command="${1:?usage: provision.sh <keys|xcode-parts|host|dev|runtime|devices|translate|cargo-env> […]}"
+command="${1:?usage: provision.sh <keys|xcode-parts|host|dev|runtime|devices|translate|shaders|cargo-env> […]}"
 shift
 case "$command" in
-  keys | host | dev | runtime | devices | translate) "$command" "$@" ;;
+  keys | host | dev | runtime | devices | translate | shaders) "$command" "$@" ;;
   xcode-parts) xcode_parts "$@" ;;
   cargo-env) cargo_env ;;
   *) die "provision.sh: no step named $command" ;;

@@ -27,7 +27,7 @@ pub(crate) const SETUP: &str = "ios-uikit on Linux is experimental and needs x86
      (https://github.com/x86sim/x86sim) with its app toolchain — `day doctor --toolkit uikit` \
      lists the steps";
 
-/// How long a screen has to keep moving for [`Driver::settle`] to take it as it is.
+/// How long [`Driver::settle`] waits before it asks whether the page is one that always moves.
 const MOVING: Duration = Duration::from_secs(3);
 
 /// How long [`Driver::settle`] gives a simulator that is behind with its drawing.
@@ -146,40 +146,44 @@ impl Driver {
         }
     }
 
-    /// Wait until the screen shows what the app last drew, where a capture needs that.
+    /// Wait until the screen shows what the app last drew, where a capture to `path` needs that.
     ///
     /// x86Sim draws on the CPU, behind the app that has already settled, and a capture taken
     /// too soon shows the page before. Waiting for a pause between frames is not enough, since
-    /// a loaded machine can take a second to draw one, so this waits until the processes that
-    /// draw have nothing left to do. A page that keeps moving is captured as it is.
-    pub(crate) fn settle(self, udid: &str) {
+    /// one frame can take seconds when its shaders have to be compiled first, so this waits
+    /// until the processes that draw have nothing left to do. They never get there on a page
+    /// that is always moving, which its frames give away.
+    pub(crate) fn settle(self, udid: &str, path: &Path) {
         if self == Self::Simctl {
             return;
         }
         let started = Instant::now();
-        let mut asked = false;
-        let mut at = started;
-        let mut before = self.drawing(udid);
+        let mut ps = self.on(udid, &["ps", "--json"]);
+        let mut pids = crate::ops::output_within(&mut ps, SETTLE_LIMIT)
+            .map_or_default(|out| drawing_pids(&out.stdout));
+        pids.extend(renderer_pids());
+        let drawing = || -> BTreeMap<u32, Work> {
+            pids.iter()
+                .filter_map(|&pid| Some((pid, Work::of(pid)?)))
+                .collect()
+        };
+        let (mut at, mut before) = (Instant::now(), drawing());
         loop {
             std::thread::sleep(Duration::from_millis(300));
-            let after = self.drawing(udid);
+            let after = drawing();
             if caught_up(&before, &after, at.elapsed()) {
                 break;
             }
             (at, before) = (Instant::now(), after);
-            if !asked && started.elapsed() >= MOVING {
-                asked = true;
-                let _ = crate::ops::output_within(&mut self.wait_still(udid), SETTLE_LIMIT);
-                if at.elapsed() >= MOVING {
-                    return;
-                }
+            if started.elapsed() >= MOVING && self.is_moving(udid, path) {
+                return;
             }
             if started.elapsed() >= SETTLE_LIMIT {
                 eprintln!("    (the simulator is still drawing; capturing the screen as it is)");
                 return;
             }
         }
-        if started.elapsed() >= Duration::from_secs(2) {
+        if started.elapsed() >= MOVING {
             eprintln!(
                 "    (waited {:.1}s for the simulator to finish drawing)",
                 started.elapsed().as_secs_f32()
@@ -187,20 +191,23 @@ impl Driver {
         }
     }
 
-    fn wait_still(self, udid: &str) -> Command {
-        self.on(udid, &["wait", "still", &MOVING.as_secs().to_string()])
+    /// Whether the screen is drawn several times a second. `path` is overwritten.
+    fn is_moving(self, udid: &str, path: &Path) -> bool {
+        let frame = || {
+            let mut cmd = self.newest_frame(udid, path);
+            let out = crate::ops::output_within(&mut cmd, SETTLE_LIMIT)?;
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).ok()?["seq"].as_u64()
+        };
+        let first = frame();
+        std::thread::sleep(Duration::from_secs(1));
+        matches!((first, frame()), (Some(first), Some(last)) if last >= first + 3)
     }
 
-    /// The processes that put `udid`'s screen together, with the work each has done so far.
-    fn drawing(self, udid: &str) -> BTreeMap<u32, Work> {
-        let mut ps = self.on(udid, &["ps", "--json"]);
-        let Some(out) = crate::ops::output_within(&mut ps, SETTLE_LIMIT) else {
-            return BTreeMap::new();
-        };
-        drawing_pids(&out.stdout)
-            .into_iter()
-            .filter_map(|pid| Some((pid, Work::of(pid)?)))
-            .collect()
+    /// Print the number of the screen's newest frame, as JSON, beside a capture of it.
+    fn newest_frame(self, udid: &str, path: &Path) -> Command {
+        let mut cmd = self.on(udid, &["screenshot"]);
+        cmd.arg(path).arg("--json");
+        cmd
     }
 
     /// Record the screen to `path` until interrupted.
@@ -326,20 +333,32 @@ impl Work {
 }
 
 /// Whether the drawing processes had nothing left to do over the last `elapsed`: none is at work
-/// now, none is new, and together they took under a tenth of one CPU.
+/// now, and together they took under a tenth of one CPU.
 fn caught_up(before: &BTreeMap<u32, Work>, after: &BTreeMap<u32, Work>, elapsed: Duration) -> bool {
-    let mut ticks = 0;
-    for (pid, now) in after {
-        let Some(then) = before.get(pid) else {
-            return false;
-        };
-        if now.busy {
-            return false;
-        }
-        ticks += now.ticks.saturating_sub(then.ticks);
-    }
+    let ticks: u64 = after
+        .iter()
+        .map(|(pid, now)| {
+            now.ticks
+                .saturating_sub(before.get(pid).map_or(now.ticks, |then| then.ticks))
+        })
+        .sum();
     // A tick is 10 ms, so a tenth of `elapsed` is one tick for every 100 ms of it.
-    u128::from(ticks) * 100 <= elapsed.as_millis()
+    after.values().all(|now| !now.busy) && u128::from(ticks) * 100 <= elapsed.as_millis()
+}
+
+/// The PIDs of x86Sim's Metal renderers. They compile the shaders and fill the pixels, as
+/// programs of the host, so no phone lists them. One can serve several phones.
+fn renderer_pids() -> Vec<u32> {
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let pid = entry.file_name().to_str()?.parse().ok()?;
+            let name = std::fs::read_to_string(entry.path().join("comm")).ok()?;
+            (name.trim_end() == "mtlvk").then_some(pid)
+        })
+        .collect()
 }
 
 /// The host PIDs, in `x86sim ps --json`, of the processes that draw: the apps, the web views'
@@ -643,7 +662,10 @@ mod tests {
             (d.boot(UDID), "start UDID --wait 120"),
             (d.wait_booted(UDID), "--phone UDID wait home 600"),
             (d.shutdown(UDID), "stop UDID"),
-            (d.wait_still(UDID), "--phone UDID wait still 3"),
+            (
+                d.newest_frame(UDID, Path::new("s.png")),
+                "--phone UDID screenshot s.png --json",
+            ),
             (
                 x86sim_orientation(UDID, Some("landscapeLeft")),
                 "--phone UDID orientation landscapeLeft",
@@ -730,8 +752,5 @@ mod tests {
         assert!(caught_up(&before, &at(&[(11, work("S", 46))]), window));
         assert!(!caught_up(&before, &at(&[(11, work("S", 47))]), window));
         assert!(!caught_up(&before, &at(&[(11, work("D", 40))]), window));
-        // A process that has just started, such as a web view's, has yet to draw.
-        let joined = at(&[(11, work("S", 40)), (13, work("S", 1))]);
-        assert!(!caught_up(&before, &joined, window));
     }
 }

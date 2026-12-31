@@ -7939,7 +7939,9 @@ makes whatever is missing:
   (`trim-runtime.py`), so that the caches fit a repository's 10 GB;
 - an iPhone and an iPad that have booted once, and the profiles x86Sim translates the runtime's
   code from ahead of a boot. Each job makes that translation itself, since it fits one CPU model
-  and hosted runners have several.
+  and hosted runners have several;
+- the shaders Mesa compiles while an app draws, one set for each suite and CPU model. Without them
+  the first popover alone holds an app's main thread for several seconds.
 
 The SDK and the runtime are Apple's, so they stay in the cache and are never uploaded as an
 artifact. One job builds the Showcase, and the script jobs run that build without a toolchain.

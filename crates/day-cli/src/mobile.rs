@@ -1939,7 +1939,7 @@ fn simulator_capture_output(
 /// closed and nothing scriptable opens it, so that is the display a headless run uses.
 pub(crate) fn simulator_screenshot(udid: &str, path: &Path) -> Result<(), String> {
     let driver = Driver::host();
-    driver.settle(udid);
+    driver.settle(udid, path);
     let capture = |display: Option<&str>| -> Result<(), String> {
         let mut cmd = driver.screenshot(udid, display, path);
         let out = simulator_capture_output(&mut cmd, SIM_CAPTURE_LIMIT)?;
