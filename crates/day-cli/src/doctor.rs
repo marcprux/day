@@ -407,7 +407,7 @@ fn uikit_group() -> Group {
                 (`xcrun simctl boot <device>`). Capturing in a chosen ORIENTATION additionally\n\
                 needs CoreDevice simulator support, installed by Xcode 27+, so `devicectl` can drive\n\
                 simulators — the macOS version does not affect it. Building on Linux, through\n\
-                x86Sim, is an experiment that covers simulators only.",
+                x86Sim, is an experiment that covers simulators and unsigned packages.",
     }
 }
 
@@ -455,7 +455,8 @@ fn uikit_linux_group() -> Group {
         ],
         setup: "iOS on Linux is an experiment: x86Sim runs Apple's simulator runtimes on an x86-64\n\
                 machine and stands in for Xcode. It builds, launches, scripts and tests an app on\n\
-                simulators. Physical devices, `day pack` and store uploads need a macOS host.\n\
+                simulators, and `day pack` writes an unsigned device .ipa. Signing, physical\n\
+                devices and store uploads need a macOS host.\n\
                   • x86Sim, then `x86sim check` for what this machine lacks. On Ubuntu that\n\
                     includes `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`,\n\
                     which a reboot resets\n\

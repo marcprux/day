@@ -30,8 +30,8 @@ pub struct Target {
     pub os: &'static str,
     /// Host OS that can build this target.
     pub host: &'static str,
-    /// Other host OSes that can build and run it as an experiment. Packing, and anything else
-    /// that produces something to ship, stays on `host`.
+    /// Other host OSes that can build, run and pack it unsigned as an experiment. Signing, and
+    /// so anything to ship, stays on `host`.
     pub experimental_hosts: &'static [&'static str],
     /// Human-friendly label for pickers/menus (e.g. `day new`'s interactive target chooser).
     pub label: &'static str,
