@@ -18,9 +18,6 @@
 # `host` runs in every job, and `translate` in those that boot a device. The other steps run when
 # their cache is missing: `dev`, `runtime` and `devices` take 10 to 20 minutes each, and restoring
 # what one made takes 90 seconds at most.
-#
-# Apple's SDK and runtime go into this repository's Actions cache only. They are not ours to
-# publish, so never upload either as an artifact or a release asset.
 
 set -euo pipefail
 

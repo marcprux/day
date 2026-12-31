@@ -462,9 +462,7 @@ fn uikit_linux_group() -> Group {
                     which a reboot resets\n\
                   • a runtime and a device: `x86sim runtime list`, `x86sim runtime fetch <build>`,\n\
                     `x86sim device create --model \"iPhone 17 Pro\" <name>` (about 45 GB free)\n\
-                  • `x86sim dev setup`, then `x86sim dev setup sdk --xip Xcode.xip`\n\
-                Apple licenses Xcode's SDK and the simulator runtimes for use on Apple computers;\n\
-                check that its terms suit you.",
+                  • `x86sim dev setup`, then `x86sim dev setup sdk --xip Xcode.xip`",
     }
 }
 

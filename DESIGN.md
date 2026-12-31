@@ -7943,8 +7943,7 @@ makes whatever is missing:
 - the shaders Mesa compiles while an app draws, one set for each suite and CPU model. Without them
   the first popover alone holds an app's main thread for several seconds.
 
-The SDK and the runtime are Apple's, so they stay in the cache and are never uploaded as an
-artifact. One job builds the Showcase, and the script jobs run that build without a toolchain.
+One job builds the Showcase, and the script jobs run that build without a toolchain.
 
 x86Sim draws on the CPU, behind the app, so a capture first waits until the processes that draw
 have nothing left to do (`Driver::settle`). The script jobs also fail on a capture with too few
