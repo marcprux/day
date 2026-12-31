@@ -329,6 +329,7 @@ jobs:
           tar --exclude=showcase-src/target --exclude=showcase-src/.git \
             --exclude='showcase-src/build/day/cargo' \
             --exclude='showcase-src/build/day/ios-uikit/*/day' --exclude='*.o' --exclude='*.swiftmodule' \
+            --exclude='*.dSYM' \
             -cf - showcase-src | zstd -T0 -3 -q -o showcase-app.tar.zst
           ls -lh showcase-app.tar.zst
       - uses: actions/upload-artifact@v7

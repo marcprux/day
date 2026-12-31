@@ -33,7 +33,8 @@ REVISION=1
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 data="$HOME/.local/share/x86sim"
-sdk="$HOME/.swiftpm/swift-sdks/darwin.artifactbundle"
+# SwiftPM keeps its SDKs here because hosted runners set XDG_CONFIG_HOME.
+sdk="$HOME/.config/swiftpm/swift-sdks/darwin.artifactbundle"
 
 die() {
   echo "::error::$*"
@@ -64,7 +65,7 @@ dev-path<<END
 ~/.local/bin/xtool
 ~/.local/bin/rcodesign
 ~/.config/omarchy-apple-dev
-~/.swiftpm/swift-sdks
+~/.config/swiftpm/swift-sdks
 END
 parts-path<<END
 ~/.local/share/x86sim/applesim
@@ -188,6 +189,8 @@ devices() {
 cargo_env() {
   local dev="$HOME/.local/share/x86sim-dev" root cc target key arch
   local swift="$dev/swift/usr/bin"
+  # Build scripts also run `xcrun` by name.
+  if [ -n "${GITHUB_PATH:-}" ]; then printf '%s\n' "$dev/bin" "$dev/shims/rust" >>"$GITHUB_PATH"; fi
   while read -r target sdk_name arch; do
     root="$("$dev/bin/xcrun" --sdk "$sdk_name" --show-sdk-path)"
     cc="$dev/shims/rust/$target-cc"
