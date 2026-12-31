@@ -1,58 +1,28 @@
 # Copyright © The Daybrite Project
 # SPDX-License-Identifier: MPL-2.0
-name: Set up ios-uikit on Linux
+name: Set up ios-uikit on Linux with this run's day
 description: >-
-  Turn an Ubuntu runner into one that builds and runs ios-uikit apps through x86Sim, from the
-  caches the `ios-linux` workflow's provisioning jobs made (scripts/ci/ios-linux/provision.sh).
+  marcprux/actions' setup-ios-linux, and the day CLI that this run's `cli` job built.
 
 inputs:
-  plan:
-    description: The `plan` job's `keys` output, the cache keys and paths as JSON.
-    required: true
   build:
-    description: Restore the Swift toolchain and iOS SDK, to compile with.
+    description: Set up the Swift toolchain and iOS SDK, to compile with.
     default: "true"
   simulator:
-    description: Restore the iOS runtime and its devices, to run apps on.
+    description: Set up the iOS runtime and its devices, to run apps on.
     default: "true"
+  cargo-env:
+    description: Export the iOS cross-compile environment, for steps that run cargo themselves.
+    default: "false"
+
 runs:
   using: composite
   steps:
-    - name: Restore the toolchain
-      if: inputs.build == 'true'
-      uses: actions/cache/restore@v6
+    - uses: marcprux/actions/.github/actions/setup-ios-linux@v1
       with:
-        path: ${{ fromJSON(inputs.plan).dev-path }}
-        key: ${{ fromJSON(inputs.plan).dev-key }}
-        fail-on-cache-miss: true
-    - name: Restore the simulator's helper programs
-      if: inputs.simulator == 'true'
-      uses: actions/cache/restore@v6
-      with:
-        path: ${{ fromJSON(inputs.plan).parts-path }}
-        key: ${{ fromJSON(inputs.plan).parts-key }}
-        fail-on-cache-miss: true
-    - name: Restore the iOS runtime
-      if: inputs.simulator == 'true'
-      uses: actions/cache/restore@v6
-      with:
-        path: ${{ fromJSON(inputs.plan).runtime-path }}
-        key: ${{ fromJSON(inputs.plan).runtime-key }}
-        fail-on-cache-miss: true
-    - name: Restore the devices
-      if: inputs.simulator == 'true'
-      uses: actions/cache/restore@v6
-      with:
-        path: ${{ fromJSON(inputs.plan).devices-path }}
-        key: ${{ fromJSON(inputs.plan).devices-key }}
-        fail-on-cache-miss: true
-    - name: Set up the host
-      shell: bash
-      run: scripts/ci/ios-linux/provision.sh host
-    - name: Translate the iOS runtime for this CPU
-      if: inputs.simulator == 'true'
-      shell: bash
-      run: scripts/ci/ios-linux/provision.sh translate
+        build: ${{ inputs.build }}
+        simulator: ${{ inputs.simulator }}
+        cargo-env: ${{ inputs.cargo-env }}
     - uses: actions/download-artifact@v8
       with:
         name: ios-linux-day

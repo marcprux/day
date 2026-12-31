@@ -7933,24 +7933,18 @@ The `day new` scaffolds do not include it
    preserves the accepted content structure and review limits.
 
 **ios-uikit on a Linux runner (experimental, 2026-12).** `.github/workflows/ios-linux.yml`, which
-`ci.yml` calls beside its macOS jobs, runs the `ios-uikit` legs again on `ubuntu-26.04` through x86Sim: the toolkit checks, the scaffold
-check with its pack and rebuild, the conformance suite with its claims check, and the Showcase's
-scripts on an iPhone and an iPad in both themes and four locales. `scripts/ci/ios-linux/provision.sh`
-sets a runner up and pins every version. What it provisions comes from the Actions cache, and a job
-makes whatever is missing:
+`ci.yml` calls beside its macOS jobs, runs the `ios-uikit` legs again on `ubuntu-26.04` through
+x86Sim: the toolkit checks, the scaffold check with its pack and rebuild, the conformance suite with
+its claims check, and the Showcase's scripts on an iPhone and an iPad in both themes and four
+locales. One job builds the Showcase, and the script jobs run that build without a toolchain.
 
-- the iOS SDK, from the Xcode on a macOS runner image, and the Swift toolchain that compiles
-  against it. This is the only macOS job, and it runs on a cache miss;
-- Apple's iOS runtime, from Apple's download server, cut from 27 GB to what the tests read
-  (`trim-runtime.py`), so that the caches fit a repository's 10 GB;
-- an iPhone and an iPad that have booted once, and the profiles x86Sim translates the runtime's
-  code from ahead of a boot. Each job makes that translation itself, since it fits one CPU model
-  and hosted runners have several.
-
-A full `ci.yml` run writes more than that limit, and GitHub evicts the entries used longest ago.
-A lookup counts as a use, so the run looks these up again after its compile jobs and at its end.
-
-One job builds the Showcase, and the script jobs run that build without a toolchain.
+Setting a runner up is the shared actions repository's job (`setup-ios-linux`), so that any app or
+crate can test on Linux the same way. It installs x86Sim and downloads the rest from a container
+package that the repository's `ios-linux-package.yml` publishes: the Swift toolchain with the iOS
+SDK, the iOS runtime cut down to what tests read, and an iPhone and an iPad that have booted once.
+No job needs a Mac for it, and it takes nothing from a repository's Actions cache. Each job still
+translates the runtime's most used code itself, since the result fits one CPU model and hosted
+runners have several.
 
 x86Sim draws on the CPU, behind the app, so a capture first waits until the processes that draw
 have nothing left to do (`Driver::settle`). The script jobs also fail on a capture with too few

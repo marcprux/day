@@ -1619,33 +1619,6 @@ jobs:
     with:
       showcase-ref: ${{ needs.showcase-ref.outputs.sha }}
 
-  # What the run left in the Actions cache. GitHub evicts the entries unused for longest once a
-  # repository is over its limit, and ios-linux's are the largest and slowest to make again.
-  cache-report:
-    name: cache use
-    needs: [ios-linux, toolkit, conformance, showcase, macos, ios-uikit, linux, android-material, harmony-arkui, windows-winui, web-dom, website, publishable, clippy, element-ids, conformance-registry]
-    if: ${{ !cancelled() && !inputs.website-only && github.event_name != 'repository_dispatch' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/ios-linux-keys # a use, which keeps them for the next run
-      - shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          gh api --paginate "repos/$REPO/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -rs '
-            def mb: . / 1e6 | floor;
-            "\(map(.size_in_bytes) | add // 0 | mb) MB in \(length) entries, "
-              + "\(map(select(.key | startswith("ios-linux")).size_in_bytes) | add // 0 | mb) MB of it for ios-linux.",
-            "", "| MB | Last used | Key |", "|---:|---|---|",
-            (sort_by(-.size_in_bytes)[] | "| \(.size_in_bytes | mb) | \(.last_accessed_at[0:16]) | `\(.key[0:80])` |")
-          ' | tee "$GITHUB_STEP_SUMMARY"
-
   # ---------------------------------------------------------------------------
   # website: daybrite.dev (DESIGN.md §20.1, step 6). Its own lane: it needs none of the framework
   # legs, and the website-only triggers (`gallery-published`, a `website-only` dispatch) run
