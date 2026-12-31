@@ -1627,8 +1627,11 @@ jobs:
     if: ${{ !cancelled() && !inputs.website-only && github.event_name != 'repository_dispatch' }}
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       actions: read
     steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/ios-linux-keys # a use, which keeps them for the next run
       - shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

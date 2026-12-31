@@ -7,7 +7,7 @@ description: >-
 
 inputs:
   plan:
-    description: The `plan` job's outputs, as JSON (the cache keys and paths).
+    description: The `plan` job's `keys` output, the cache keys and paths as JSON.
     required: true
   build:
     description: Restore the Swift toolchain and iOS SDK, to compile with.
