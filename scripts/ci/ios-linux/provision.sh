@@ -9,12 +9,14 @@
 #     provision.sh xcode-parts OUT       (macOS) the parts of Xcode a Linux build uses, as OUT
 #     provision.sh host [apt-package…]   packages, user namespaces and x86Sim itself
 #     provision.sh dev PARTS             Swift, the iOS SDK and Swift Build, from PARTS
-#     provision.sh runtime               Apple's iOS runtime, cut down and pre-translated
+#     provision.sh runtime               Apple's iOS runtime, cut down
 #     provision.sh devices               the devices the tests use, each booted once
+#     provision.sh translate             the runtime's most used code, translated for this CPU
 #     provision.sh cargo-env             the iOS cross-compile environment, for $GITHUB_ENV
 #
-# `host` runs in every job. The other steps run when their cache is missing: `dev` and `runtime`
-# take 15 to 20 minutes each, and restoring what they made takes about one.
+# `host` runs in every job, and `translate` in those that boot a device. The other steps run when
+# their cache is missing: `dev`, `runtime` and `devices` take 10 to 20 minutes each, and restoring
+# what one made takes 90 seconds at most.
 #
 # Apple's SDK and runtime go into this repository's Actions cache only. They are not ours to
 # publish, so never upload either as an artifact or a release asset.
@@ -28,7 +30,8 @@ RUNTIME_BUILD=24B8117 # iOS 27.2
 # The models day's CI drives on a Mac (`iPhone * Pro Max`, `iPad Pro 13-inch`), under their own
 # names, so `day devices boot --device` finds them by the same patterns.
 DEVICES=("iPhone 18 Pro Max" "iPad Pro 13-inch (M5)")
-# Raise to make every cache again after changing the steps below.
+# Raise to make a cache again after changing its step: the devices', and all the others.
+DEVICES_REVISION=2
 REVISION=1
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -57,7 +60,7 @@ xcode-key=ios-linux-xcode-$XCODE_BUILD-r$REVISION
 dev-key=ios-linux-dev-$X86SIM_VERSION-$XCODE_BUILD-r$REVISION
 parts-key=ios-linux-parts-$X86SIM_VERSION-$XCODE_BUILD-r$REVISION
 runtime-key=ios-linux-runtime-$RUNTIME_BUILD-$trim-r$REVISION
-devices-key=ios-linux-devices-$X86SIM_VERSION-$RUNTIME_BUILD-$trim-r$REVISION
+devices-key=ios-linux-devices-$X86SIM_VERSION-$RUNTIME_BUILD-$trim-r$DEVICES_REVISION
 dev-path<<END
 ~/.local/share/x86sim-dev
 ~/.local/share/omarchy-apple-dev/swiftbuild
@@ -181,8 +184,11 @@ devices() {
   translate
   for device in "${DEVICES[@]}"; do
     step x86sim device create --model "$device" "$device"
-    # A 3x phone drawn at 2x, without blur or motion: these runners draw on the CPU.
+    # These runners draw on the CPU, so a 3x phone is drawn at 2x. `fast` also turns motion and
+    # transparency down, which would skip the animation tests: those stay as on a Mac.
     step x86sim fidelity "$device" fast
+    step x86sim --phone "$device" ui reduce_motion disabled
+    step x86sim --phone "$device" ui reduce_transparency disabled
     step x86sim start "$device" --wait 120
     step x86sim --phone "$device" wait home 900
     step x86sim stop "$device"
