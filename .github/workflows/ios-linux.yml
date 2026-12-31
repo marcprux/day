@@ -1,0 +1,57 @@
+# Copyright © The Daybrite Project
+# SPDX-License-Identifier: MPL-2.0
+#
+# ios-uikit on a Linux host (experimental, DESIGN.md §17.4 and §20). This first version only
+# reports what the hosted runners offer, so the provisioning can be sized for them.
+name: ios-linux
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  X86SIM_VERSION: "0.18.0"
+  RUNTIME_BUILD: 24B8117
+
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Host
+        run: |
+          uname -a; nproc; lscpu | grep -E 'Model name|Flags' | cut -c1-2000; free -g; df -hT; lsblk; id
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns vm.max_map_count kernel.perf_event_paranoid
+          ls -la /mnt; systemctl --user status 2>&1 | head -3; ls -la /dev/kvm /dev/dri 2>&1
+          for t in jq zstd clang curl openssl 7z ffmpeg tesseract rsvg-convert xvfb-run rustup cargo python3 unzip; do printf '%s: ' "$t"; command -v "$t" || echo missing; done
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          unshare -r -m -p -f --mount-proc true && echo "user namespaces: ok"
+      - name: x86Sim
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o x.AppImage "https://github.com/x86sim/x86sim/releases/download/v$X86SIM_VERSION/x86sim-$X86SIM_VERSION-x86_64.AppImage"
+          echo "64bc07a8d1a887876b0814e8fee9350ed1f80aa4d06b5284c179dc64f74247bc  x.AppImage" | sha256sum -c -
+          chmod +x x.AppImage; time ./x.AppImage --appimage-extract >/dev/null; du -sh squashfs-root; ls squashfs-root squashfs-root/usr
+          ./squashfs-root/AppRun x86sim version || true
+          ./squashfs-root/AppRun x86sim check || true
+          url="$(./squashfs-root/AppRun x86sim runtime url "$RUNTIME_BUILD" | grep -oE 'https?://[^ ]+' | head -1)"
+          curl -fsSL -r 0-1073741823 -o /dev/null -w 'Apple CDN: %{size_download} bytes, %{speed_download} B/s\n' "$url"
+      - name: Disk speed
+        run: |
+          for d in "$HOME" /mnt; do sudo dd if=/dev/zero of="$d/dd.bin" bs=1M count=4096 oflag=direct 2>&1 | tail -1; sudo rm -f "$d/dd.bin"; done
+  macos:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - name: Xcode
+        run: |
+          sw_vers; ls -ld /Applications/Xcode*; df -h /; command -v zstd; zstd --version; nproc 2>/dev/null || sysctl -n hw.ncpu
+          for x in /Applications/Xcode_27.3*.app; do echo "$x"; plutil -extract ProductBuildVersion raw "$x/Contents/version.plist"; ls "$x/Contents/Developer/Platforms" "$x/Contents/Resources/Packages"; done
