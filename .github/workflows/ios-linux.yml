@@ -255,6 +255,7 @@ jobs:
             .
             apps/conformance
       - uses: ./.github/actions/ios-linux
+        id: linux
         with:
           plan: ${{ toJSON(needs.plan.outputs) }}
           shaders: conformance
@@ -268,6 +269,15 @@ jobs:
         run: >-
           "$DAY_BIN" devices boot --target ios-uikit --device "iPhone * Pro Max" --os "iOS 27"
           --orientation portrait --wait --headless
+      # A popover's shaders take a CPU several seconds to compile, and a test step has five. On a
+      # CPU these tests have not passed on yet, draw them once before the tests that count.
+      - name: Compile the popovers' shaders
+        if: steps.linux.outputs.shaders != 'true'
+        working-directory: apps/conformance
+        run: |
+          "$DAY_BIN" test --target ios-uikit --skip-build --shots never --env DAY_TEST_FAST=1 \
+            'contextual-feedback-*' || true
+          rm -rf build/day/screenshots build/day/reports
       - name: Run the conformance suite
         working-directory: apps/conformance
         run: >-
@@ -284,6 +294,10 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           jq -r 'to_entries[] | "\(.key): \([.value.tests | to_entries[] | .value.verdict] | group_by(.) | map("\(length) \(.[0])") | join(", "))"' out/conformance.json
           python3 scripts/ci/conformance-claims.py out/conformance.json --out out/verified-matrix.md
+      - uses: ./.github/actions/ios-linux-logs
+        if: failure()
+        with:
+          name: x86sim-logs-conformance
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -388,6 +402,10 @@ jobs:
             xargs -0 -P 4 -n 8 identify -format '%k %d/%f\n' >captures.txt
           awk '$1 < 300 { print "::error::no page in " $2; blank = 1 }
             END { print NR " captures checked"; exit blank || !NR }' captures.txt
+      - uses: ./.github/actions/ios-linux-logs
+        if: failure()
+        with:
+          name: x86sim-logs-${{ matrix.device.slug }}-${{ matrix.locale }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

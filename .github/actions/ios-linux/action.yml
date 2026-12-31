@@ -19,6 +19,11 @@ inputs:
     description: Whose compiled shaders to keep between runs, for a job that runs an app.
     default: ""
 
+outputs:
+  shaders:
+    description: Whether this suite's own shaders were cached ("true"), and not another's or none.
+    value: ${{ steps.shader-cache.outputs.cache-hit }}
+
 runs:
   using: composite
   steps:
@@ -64,6 +69,7 @@ runs:
       run: scripts/ci/ios-linux/provision.sh shaders >> "$GITHUB_OUTPUT"
     # Another suite's shaders for the same CPU are a start for a suite that has none yet.
     - name: Cache the compiled shaders
+      id: shader-cache
       if: inputs.shaders != ''
       uses: actions/cache@v6
       with:
