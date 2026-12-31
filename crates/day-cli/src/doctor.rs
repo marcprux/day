@@ -435,7 +435,7 @@ fn uikit_linux_group() -> Group {
             Probe::new(
                 "ios-sdk",
                 tools
-                    .and_then(|t| t.sdk())
+                    .and_then(|t| t.sdk("aarch64-apple-ios-sim"))
                     .map(|sdk| sdk.display().to_string()),
                 "give it the iOS SDK from an Xcode 27 download: `x86sim dev setup sdk --xip \
                  Xcode.xip`",

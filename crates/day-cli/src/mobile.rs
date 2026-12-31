@@ -206,7 +206,7 @@ pub(crate) fn cargo_apple_staticlibs(
         // host compiles of proc-macro build scripts), and Xcode's PATH resolves `cc` to the raw
         // toolchain clang, which, unlike the /usr/bin/cc xcrun shim, does not auto-select an
         // SDK (ld: library 'System' not found). Reset both; rustc finds per-target SDKs via
-        // xcrun, and `simulator_env` below stands in for that on Linux.
+        // xcrun, and `x86sim_env` below stands in for that on Linux.
         for var in [
             "SDKROOT",
             "LIBRARY_PATH",
@@ -238,7 +238,7 @@ pub(crate) fn cargo_apple_staticlibs(
         let home = std::env::var("HOME").unwrap_or_default();
         let mut tool_dirs = std::env::var_os("DAY_BUILD_TOOL_PATH");
         if Driver::host() == Driver::X86Sim {
-            tool_dirs = Some(simulator_env(&mut cmd, triple, tool_dirs)?);
+            tool_dirs = Some(x86sim_env(&mut cmd, triple, tool_dirs)?);
         }
         cmd.current_dir(&project.root)
             .env("PATH", apple_build_path(&bin, &home, tool_dirs.as_deref()))
@@ -282,18 +282,18 @@ pub(crate) fn cargo_apple_staticlibs(
     Ok(arch_libs)
 }
 
-/// Point one cargo run at x86Sim's toolchain, for the simulator triple on Linux, and return the
-/// tool directories for its `PATH`: `extra`, then the toolchain's. A variable the caller has set
+/// Point one cargo run at x86Sim's toolchain, for an iOS triple on Linux, and return the tool
+/// directories for its `PATH`: `extra`, then the toolchain's. A variable the caller has set
 /// is left alone, as `cc` and cargo would read it.
-fn simulator_env(
+fn x86sim_env(
     cmd: &mut Command,
     triple: &str,
     extra: Option<std::ffi::OsString>,
 ) -> Result<std::ffi::OsString, String> {
     let tools = Toolchain::require()?;
     let sdk = tools
-        .sdk()
-        .ok_or("x86Sim has no iOS Simulator SDK yet: `x86sim dev setup sdk --xip Xcode.xip`")?;
+        .sdk(triple)
+        .ok_or("x86Sim has no iOS SDK yet: `x86sim dev setup sdk --xip Xcode.xip`")?;
     for (key, value) in tools.cargo_env(triple, &sdk) {
         if std::env::var_os(&key).is_none() {
             cmd.env(key, value);
@@ -1409,6 +1409,9 @@ pub(crate) fn ios_wants_push(project: &Project) -> Result<bool, String> {
 /// invocation downstream must pass it: a command-line setting reaches the app and the SwiftPM
 /// package targets, which is the only way to raise both without editing the scaffold.
 pub(crate) fn prepare_ios(project: &Project) -> Result<Option<String>, String> {
+    // `day pack` of a fresh copy comes here first. Xcode waits for the script phase that also does
+    // this; x86Sim's asset compiler reads the catalog while it plans the build.
+    crate::icon::ensure(project, &["ios-uikit"])?;
     // Refresh the Day.toml-derived settings before building the native host.
     crate::xcconfig::write_generated(project, "ios")?;
     // The resource caches the DayPieces catalog is generated from (docs/vectors.md): the glyph

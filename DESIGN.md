@@ -224,7 +224,7 @@ Seven **primary targets** (OS–toolkit combinations), all shipped:
 | target | OS | toolkit | status |
 |---|---|---|---|
 | `macos-appkit` | macOS | AppKit | shipped; walkthrough + pack (`.dmg`) in CI |
-| `ios-uikit` | iOS | UIKit | shipped; Simulator walkthrough + pack (`.ipa`) in CI. Builds and runs on a Simulator from Linux as an experiment ([§17.4](#174-the-build-callback-flutters-pattern-exactly--including-the-details-flutter-learned-the-slow-way)) |
+| `ios-uikit` | iOS | UIKit | shipped; Simulator walkthrough + pack (`.ipa`) in CI. Builds, runs on a Simulator and packs unsigned from Linux as an experiment ([§17.4](#174-the-build-callback-flutters-pattern-exactly--including-the-details-flutter-learned-the-slow-way)) |
 | `android-material` | Android | Material Components (M3 Expressive) / android.view | shipped; emulator walkthrough + pack (`.apk`/`.aab`) in CI |
 | `linux-gtk` | Linux | GTK 4 | shipped; headless walkthrough + pack (flatpak + appimage) in CI |
 | `linux-qt` | Linux | Qt 6 Widgets | shipped; headless walkthrough + pack (flatpak + appimage) in CI |
@@ -6075,7 +6075,7 @@ build-dependency tool directories ahead of system tools, after the Rust toolchai
 CLI forwards it into Xcode's build callback, so code generators can use a current Python.
 See [docs/extending.md](docs/extending.md#apple-build-dependency-tools).
 On Linux, `ios-uikit` builds and runs through x86Sim instead of Xcode, as an experiment that covers
-simulators only ([§17.4](#174-the-build-callback-flutters-pattern-exactly--including-the-details-flutter-learned-the-slow-way)).
+simulators and unsigned packages ([§17.4](#174-the-build-callback-flutters-pattern-exactly--including-the-details-flutter-learned-the-slow-way)).
 On a Mac, both Apple hosts require **Xcode 27 or newer**, checked by `day doctor` for AppKit and
 UIKit against the selected `xcodebuild` (including `DEVELOPER_DIR`). Built-in scaffolds
 and `add-target` omit `.xcodeproj` folders by default. `xcode::ensure` derives JSON5
@@ -7066,9 +7066,12 @@ manifest through `day metadata --json` (a versioned envelope), never by parsing 
 **iOS on Linux (experimental, 2026-12).** `Target::experimental_hosts` names hosts that build a
 target only as an experiment; `ios-uikit` lists `linux`, where
 [x86Sim](https://github.com/x86sim/x86sim) runs Apple's simulator runtimes and stands in for
-Xcode. `day build`, `launch`, `test`, `screenshot` and `devices` work against its simulators. A
-physical device, `day pack`, `day rebuild` and `day doctor verify` still need a macOS host, and no CI
-leg covers Linux. `crates/day-cli/src/simulator.rs` holds what differs:
+Xcode. `day build`, `launch`, `test`, `screenshot` and `devices` work against its simulators.
+`day pack` writes the unsigned device `.ipa`, and `day rebuild` reproduces one packed on Linux; the
+build record names x86Sim and the Xcode whose SDK it used, so the two hosts' packages never pass
+for each other. Signing, a physical device and `day doctor verify` still need a macOS host. The
+`ios-linux` workflow runs the `ios-uikit` legs there ([§20](#20-continuous-integration)).
+`crates/day-cli/src/simulator.rs` holds what differs:
 
 - `Driver` builds the command for each simulator operation, `xcrun simctl …` on a Mac and
   `x86sim …` on Linux. No other module names either tool for a simulator, except
@@ -7079,6 +7082,8 @@ leg covers Linux. `crates/day-cli/src/simulator.rs` holds what differs:
   spells the DayPieces package and the configuration files as paths there, which its project
   converter needs. A checked-in `platform/ios/DayApp.xcodeproj` is app-owned and used as it is, so
   its relative package path does not resolve on Linux.
+- Packing leaves out the two compiler settings only Apple's clang knows, and `zip` and LLVM's
+  `objcopy` do the work of `ditto`, `codesign` and `strip`.
 
 ### §17.5 Metadata conveyance (Day.toml → each build system)
 
@@ -7920,6 +7925,24 @@ The `day new` scaffolds do not include it
    Neither CI nor the website depends on the
    archived overhaul workspace. The [documentation migration record](docs/history/documentation-overhaul.md)
    preserves the accepted content structure and review limits.
+
+**ios-uikit on a Linux runner (experimental, 2026-12).** `.github/workflows/ios-linux.yml` runs the
+`ios-uikit` legs of `ci.yml` on `ubuntu-26.04` through x86Sim: the toolkit checks, the scaffold
+check with its pack and rebuild, the conformance suite with its claims check, and the Showcase's
+scripts on an iPhone and an iPad in both themes and four locales. `scripts/ci/ios-linux/provision.sh`
+sets a runner up and pins every version. What it provisions comes from the Actions cache, and a job
+makes whatever is missing:
+
+- the iOS SDK, from the Xcode on a macOS runner image, and the Swift toolchain that compiles
+  against it. This is the only macOS job, and it runs on a cache miss;
+- Apple's iOS runtime, from Apple's download server, cut from 27 GB to what the tests read
+  (`trim-runtime.py`), so that the caches fit a repository's 10 GB;
+- an iPhone and an iPad that have booted once, and the profiles x86Sim translates the runtime's
+  code from ahead of a boot. Each job makes that translation itself, since it fits one CPU model
+  and hosted runners have several.
+
+The SDK and the runtime are Apple's, so they stay in the cache and are never uploaded as an
+artifact. One job builds the Showcase, and the script jobs run that build without a toolchain.
 
 CI knowledge banked in the workflows from day one: JDK pinning, rustup toolchains for
 cross-std, `--locked` everywhere, emulator boot polling, screenshot content validation

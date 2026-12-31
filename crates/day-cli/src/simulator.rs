@@ -316,10 +316,11 @@ impl Toolchain {
         [&self.rust, &self.bin, &self.swift]
     }
 
-    /// The iOS Simulator SDK, which x86Sim takes from an Xcode download.
-    pub(crate) fn sdk(&self) -> Option<PathBuf> {
+    /// The iOS SDK for a Rust triple, device or simulator, which x86Sim takes from an Xcode
+    /// download.
+    pub(crate) fn sdk(&self, triple: &str) -> Option<PathBuf> {
         let out = Command::new(self.bin.join("xcrun"))
-            .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
+            .args(["--sdk", apple_platform(triple).0, "--show-sdk-path"])
             .output()
             .ok()?;
         let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
@@ -342,20 +343,58 @@ impl Toolchain {
             (format!("CXXFLAGS_{key}"), sysroot.clone().into()),
             (
                 format!("BINDGEN_EXTRA_CLANG_ARGS_{key}"),
-                format!("--target=arm64-apple-ios-simulator {sysroot}").into(),
+                format!("--target={} {sysroot}", apple_platform(triple).1).into(),
             ),
         ]
+    }
+
+    /// One of the toolchain's LLVM programs, which edit Mach-O files where Apple's do on a Mac.
+    pub(crate) fn llvm(&self, tool: &str) -> Command {
+        Command::new(self.swift.join(format!("llvm-{tool}")))
+    }
+
+    /// What builds for iOS here, in the place of a Mac's `xcodebuild -version`: the Xcode whose
+    /// SDK it is, named as x86Sim's so that a package never claims it came from Xcode.
+    pub(crate) fn version(&self) -> Option<String> {
+        let sdk = first_line(self.xcodebuild().arg("-version"))?;
+        let x86sim = first_line(Command::new(x86sim_bin()).arg("version"))?;
+        Some(format!("{x86sim} with the SDK of {sdk}"))
+    }
+
+    /// The clang that compiles for iOS here: Swift's, whichever one is on `PATH`.
+    pub(crate) fn clang_version(&self) -> Option<String> {
+        first_line(Command::new(self.swift.join("clang")).arg("--version"))
     }
 
     /// `xcodebuild`, with the toolchain's programs first on its `PATH`.
     fn xcodebuild(&self) -> Command {
         let mut cmd = Command::new(self.bin.join("xcodebuild"));
+        // It is written in Swift, whose dictionaries come out in another order in every process:
+        // without this no two builds write the same Info.plist.
+        cmd.env("SWIFT_DETERMINISTIC_HASHING", "1");
         let path = std::env::var_os("PATH").unwrap_or_default();
         let dirs = std::iter::once(self.bin.clone()).chain(std::env::split_paths(&path));
         if let Ok(path) = std::env::join_paths(dirs) {
             cmd.env("PATH", path);
         }
         cmd
+    }
+}
+
+/// The first line a program prints when it succeeds.
+fn first_line(cmd: &mut Command) -> Option<String> {
+    let out = cmd.output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().next().unwrap_or_default().trim();
+    (out.status.success() && !line.is_empty()).then(|| line.to_string())
+}
+
+/// The SDK Xcode builds a Rust iOS triple with, and clang's name for the triple.
+fn apple_platform(triple: &str) -> (&'static str, &'static str) {
+    if triple.ends_with("-sim") {
+        ("iphonesimulator", "arm64-apple-ios-simulator")
+    } else {
+        ("iphoneos", "arm64-apple-ios")
     }
 }
 
@@ -517,6 +556,20 @@ mod tests {
             Some("-isysroot /sdk")
         );
         assert_eq!(tools.path()[0], root.join("shims/rust"));
+
+        // `day pack` builds for devices, with the other SDK.
+        assert_eq!(
+            get("BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim").as_deref(),
+            Some("--target=arm64-apple-ios-simulator -isysroot /sdk")
+        );
+        let device = tools.cargo_env("aarch64-apple-ios", Path::new("/sdk"));
+        let clang_args = device
+            .iter()
+            .find(|(name, _)| name == "BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios");
+        assert_eq!(
+            clang_args.map(|(_, v)| v.to_string_lossy().into_owned()),
+            Some("--target=arm64-apple-ios -isysroot /sdk".into())
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

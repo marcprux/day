@@ -131,8 +131,11 @@ host() {
   printf '#!/bin/sh\nexec "%s/AppRun" x86sim "$@"\n' "$app" >"$HOME/.local/bin/x86sim"
   chmod +x "$HOME/.local/bin/x86sim"
   if [ -n "${GITHUB_PATH:-}" ]; then echo "$HOME/.local/bin" >>"$GITHUB_PATH"; fi
-  # Pre-translation happens in `runtime`, never in the background of a test.
-  if [ -n "${GITHUB_ENV:-}" ]; then echo "X86SIM_NO_AUTO_AOT=1" >>"$GITHUB_ENV"; fi
+  # Pre-translation is the `translate` step's, never in the background of a test, and that step
+  # leaves a load average behind that a boot would otherwise wait out.
+  if [ -n "${GITHUB_ENV:-}" ]; then
+    printf '%s\n' X86SIM_NO_AUTO_AOT=1 X86SIM_MAX_LOAD=0 >>"$GITHUB_ENV"
+  fi
   "$HOME/.local/bin/x86sim" version
 }
 
@@ -158,9 +161,15 @@ runtime() {
   step python3 -I "$here/trim-runtime.py" "$(echo "$data"/runtimes/*-"$RUNTIME_BUILD"-arm64)"
 }
 
+# Translate the runtime's most used code ahead of time. The result only fits this CPU model, and
+# hosted runners have several, so each job makes its own (40 s) from the cached profiles.
+translate() {
+  step x86sim aot --jc "$HOME/.cache/x86sim/jc-$RUNTIME_BUILD" update
+}
+
 devices() {
-  local device
-  step x86sim aot update
+  local device profiles="$HOME/.cache/x86sim/jc-$RUNTIME_BUILD"
+  translate
   for device in "${DEVICES[@]}"; do
     step x86sim device create --model "$device" "$device"
     # A 3x phone drawn at 2x, without blur or motion: these runners draw on the CPU.
@@ -170,7 +179,9 @@ devices() {
     step x86sim stop "$device"
   done
   x86sim check || true
-  du -shc "$HOME/.cache/x86sim"/* "$data"/*
+  # Keep what the programs ran, for `translate`, and not the translation.
+  rm -rf "$profiles"/*.aot "$profiles"/*.aot.* "$profiles"/aot/{chunks,hot.bin,manifest.json,progress.json}
+  du -shc "$profiles" "$data/var"/*
 }
 
 # What Xcode hands a build script on a Mac, for a cargo that runs outside `day build`.
@@ -197,10 +208,10 @@ aarch64-apple-ios iphoneos arm64-apple-ios
 TARGETS
 }
 
-command="${1:?usage: provision.sh <keys|xcode-parts|host|dev|runtime|devices|cargo-env> […]}"
+command="${1:?usage: provision.sh <keys|xcode-parts|host|dev|runtime|devices|translate|cargo-env> […]}"
 shift
 case "$command" in
-  keys | host | dev | runtime | devices) "$command" "$@" ;;
+  keys | host | dev | runtime | devices | translate) "$command" "$@" ;;
   xcode-parts) xcode_parts "$@" ;;
   cargo-env) cargo_env ;;
   *) die "provision.sh: no step named $command" ;;

@@ -50,6 +50,10 @@ runs:
     - name: Set up the host
       shell: bash
       run: scripts/ci/ios-linux/provision.sh host
+    - name: Translate the iOS runtime for this CPU
+      if: inputs.simulator == 'true'
+      shell: bash
+      run: scripts/ci/ios-linux/provision.sh translate
     - uses: actions/download-artifact@v8
       with:
         name: day-ios-linux
