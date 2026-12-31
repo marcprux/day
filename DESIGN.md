@@ -7944,6 +7944,10 @@ makes whatever is missing:
 The SDK and the runtime are Apple's, so they stay in the cache and are never uploaded as an
 artifact. One job builds the Showcase, and the script jobs run that build without a toolchain.
 
+x86Sim draws on the CPU, behind the app, so a capture first waits until the processes that draw
+have nothing left to do (`Driver::settle`). The script jobs also fail on a capture with too few
+colors to be a page, because a black screen passes every step.
+
 CI knowledge banked in the workflows from day one: JDK pinning, rustup toolchains for
 cross-std, `--locked` everywhere, emulator boot polling, screenshot content validation
 (`scripts/ci/validate-screenshots.sh`), and the freedesktop icon-size rules flatpak's

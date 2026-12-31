@@ -137,10 +137,12 @@ host() {
   printf '#!/bin/sh\nexec "%s/AppRun" x86sim "$@"\n' "$app" >"$HOME/.local/bin/x86sim"
   chmod +x "$HOME/.local/bin/x86sim"
   if [ -n "${GITHUB_PATH:-}" ]; then echo "$HOME/.local/bin" >>"$GITHUB_PATH"; fi
-  # Pre-translation is the `translate` step's, never in the background of a test, and that step
-  # leaves a load average behind that a boot would otherwise wait out.
+  # Pre-translation is the `translate` step's, never in the background of a test: an installed
+  # app would queue one that rewrites the whole image, and a debug build of an app this size does
+  # not fit in it anyway. That step also leaves a load average behind that a boot would otherwise
+  # wait out.
   if [ -n "${GITHUB_ENV:-}" ]; then
-    printf '%s\n' X86SIM_NO_AUTO_AOT=1 X86SIM_MAX_LOAD=0 >>"$GITHUB_ENV"
+    printf '%s\n' X86SIM_NO_AUTO_AOT=1 X86SIM_APP_AOT=0 X86SIM_MAX_LOAD=0 >>"$GITHUB_ENV"
   fi
   "$HOME/.local/bin/x86sim" version
 }
@@ -185,7 +187,7 @@ devices() {
   for device in "${DEVICES[@]}"; do
     step x86sim device create --model "$device" "$device"
     # These runners draw on the CPU, so a 3x phone is drawn at 2x. `fast` also turns motion and
-    # transparency down, which would skip the animation tests: those stay as on a Mac.
+    # transparency down. Those stay on, so transitions and blurs are the ones a Mac draws.
     step x86sim fidelity "$device" fast
     step x86sim --phone "$device" ui reduce_motion disabled
     step x86sim --phone "$device" ui reduce_transparency disabled

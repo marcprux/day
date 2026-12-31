@@ -16,14 +16,22 @@
 //! Everything compiles on every host, and [`Driver::host`] picks at run time, so both mappings
 //! are tested wherever the tests run.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// What to do when x86Sim, or part of it, is missing.
 pub(crate) const SETUP: &str = "ios-uikit on Linux is experimental and needs x86Sim \
      (https://github.com/x86sim/x86sim) with its app toolchain — `day doctor --toolkit uikit` \
      lists the steps";
+
+/// How long a screen has to keep moving for [`Driver::settle`] to take it as it is.
+const MOVING: Duration = Duration::from_secs(3);
+
+/// How long [`Driver::settle`] gives a simulator that is behind with its drawing.
+const SETTLE_LIMIT: Duration = Duration::from_secs(15);
 
 /// What drives simulators on this host.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -138,15 +146,61 @@ impl Driver {
         }
     }
 
-    /// Wait for the screen to stop moving before a capture, where that is needed. x86Sim draws
-    /// a transition on the CPU, seconds behind the app that has already settled, and a capture
-    /// taken then shows the page before. It gives up after three seconds, for a page that never
-    /// stands still.
-    pub(crate) fn settle(self, udid: &str) -> Option<Command> {
-        match self {
-            Self::Simctl => None,
-            Self::X86Sim => Some(self.on(udid, &["wait", "still", "3"])),
+    /// Wait until the screen shows what the app last drew, where a capture needs that.
+    ///
+    /// x86Sim draws on the CPU, behind the app that has already settled, and a capture taken
+    /// too soon shows the page before. Waiting for a pause between frames is not enough, since
+    /// a loaded machine can take a second to draw one, so this waits until the processes that
+    /// draw have nothing left to do. A page that keeps moving is captured as it is.
+    pub(crate) fn settle(self, udid: &str) {
+        if self == Self::Simctl {
+            return;
         }
+        let started = Instant::now();
+        let mut asked = false;
+        let mut at = started;
+        let mut before = self.drawing(udid);
+        loop {
+            std::thread::sleep(Duration::from_millis(300));
+            let after = self.drawing(udid);
+            if caught_up(&before, &after, at.elapsed()) {
+                break;
+            }
+            (at, before) = (Instant::now(), after);
+            if !asked && started.elapsed() >= MOVING {
+                asked = true;
+                let _ = crate::ops::output_within(&mut self.wait_still(udid), SETTLE_LIMIT);
+                if at.elapsed() >= MOVING {
+                    return;
+                }
+            }
+            if started.elapsed() >= SETTLE_LIMIT {
+                eprintln!("    (the simulator is still drawing; capturing the screen as it is)");
+                return;
+            }
+        }
+        if started.elapsed() >= Duration::from_secs(2) {
+            eprintln!(
+                "    (waited {:.1}s for the simulator to finish drawing)",
+                started.elapsed().as_secs_f32()
+            );
+        }
+    }
+
+    fn wait_still(self, udid: &str) -> Command {
+        self.on(udid, &["wait", "still", &MOVING.as_secs().to_string()])
+    }
+
+    /// The processes that put `udid`'s screen together, with the work each has done so far.
+    fn drawing(self, udid: &str) -> BTreeMap<u32, Work> {
+        let mut ps = self.on(udid, &["ps", "--json"]);
+        let Some(out) = crate::ops::output_within(&mut ps, SETTLE_LIMIT) else {
+            return BTreeMap::new();
+        };
+        drawing_pids(&out.stdout)
+            .into_iter()
+            .filter_map(|pid| Some((pid, Work::of(pid)?)))
+            .collect()
     }
 
     /// Record the screen to `path` until interrupted.
@@ -235,6 +289,78 @@ impl Driver {
             }
         }
     }
+}
+
+/// What one process of a simulator has done, from Linux's `/proc`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+struct Work {
+    /// Time on a CPU, in clock ticks (100 a second on every Linux that x86Sim runs on).
+    ticks: u64,
+    /// A thread is running, waiting for a CPU, or waiting for the disk.
+    busy: bool,
+}
+
+impl Work {
+    fn of(pid: u32) -> Option<Self> {
+        let whole = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let threads = std::fs::read_dir(format!("/proc/{pid}/task")).ok()?;
+        let busy = threads
+            .filter_map(|thread| std::fs::read_to_string(thread.ok()?.path().join("stat")).ok())
+            .any(|stat| Self::parse(&stat).is_some_and(|work| work.busy));
+        Some(Self {
+            busy,
+            ..Self::parse(&whole)?
+        })
+    }
+
+    /// Read a `stat` line: the name in parentheses, which may hold anything, then the state and
+    /// the counters.
+    fn parse(stat: &str) -> Option<Self> {
+        let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+        let ticks = |at: usize| fields.get(at)?.parse::<u64>().ok();
+        Some(Self {
+            ticks: ticks(11)? + ticks(12)?,
+            busy: matches!(*fields.first()?, "R" | "D"),
+        })
+    }
+}
+
+/// Whether the drawing processes had nothing left to do over the last `elapsed`: none is at work
+/// now, none is new, and together they took under a tenth of one CPU.
+fn caught_up(before: &BTreeMap<u32, Work>, after: &BTreeMap<u32, Work>, elapsed: Duration) -> bool {
+    let mut ticks = 0;
+    for (pid, now) in after {
+        let Some(then) = before.get(pid) else {
+            return false;
+        };
+        if now.busy {
+            return false;
+        }
+        ticks += now.ticks.saturating_sub(then.ticks);
+    }
+    // A tick is 10 ms, so a tenth of `elapsed` is one tick for every 100 ms of it.
+    u128::from(ticks) * 100 <= elapsed.as_millis()
+}
+
+/// The host PIDs, in `x86sim ps --json`, of the processes that draw: the apps, the web views'
+/// own processes, the home screen, the compositor and the Metal host.
+fn drawing_pids(ps: &[u8]) -> Vec<u32> {
+    let Ok(ps) = serde_json::from_slice::<serde_json::Value>(ps) else {
+        return Vec::new();
+    };
+    let draws = |process: &serde_json::Value| {
+        let text = |key: &str| process[key].as_str().unwrap_or_default();
+        matches!(text("name"), "SpringBoard" | "backboardd" | "metalhostd")
+            || text("name").starts_with("com.apple.WebKit")
+            || text("label").starts_with("UIKitApplication:")
+    };
+    ps["processes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|process| draws(process))
+        .filter_map(|process| process["host_pid"].as_u64()?.try_into().ok())
+        .collect()
 }
 
 fn simctl(args: &[&str]) -> Command {
@@ -477,7 +603,6 @@ mod tests {
         ] {
             assert_eq!(args(&cmd), want.replace("UDID", UDID).replace("APP", APP));
         }
-        assert!(d.settle(UDID).is_none());
         assert!(d.recording("Recording started"));
     }
 
@@ -518,7 +643,7 @@ mod tests {
             (d.boot(UDID), "start UDID --wait 120"),
             (d.wait_booted(UDID), "--phone UDID wait home 600"),
             (d.shutdown(UDID), "stop UDID"),
-            (d.settle(UDID).unwrap(), "--phone UDID wait still 3"),
+            (d.wait_still(UDID), "--phone UDID wait still 3"),
             (
                 x86sim_orientation(UDID, Some("landscapeLeft")),
                 "--phone UDID orientation landscapeLeft",
@@ -571,5 +696,42 @@ mod tests {
             Some("--target=arm64-apple-ios -isysroot /sdk".into())
         );
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn settling_reads_the_work_of_the_processes_that_draw() {
+        let ps = br#"{"processes": [
+            {"name": "backboardd", "label": "com.apple.backboardd", "host_pid": 11},
+            {"name": "Showcase", "label": "UIKitApplication:dev.daybrite.showcase[1a60]", "host_pid": 12},
+            {"name": "com.apple.WebKit.WebContent", "host_pid": 13},
+            {"name": "launchd_sim", "host_pid": 14}
+        ]}"#;
+        assert_eq!(drawing_pids(ps), [11, 12, 13]);
+        assert_eq!(drawing_pids(b"no such phone"), [] as [u32; 0]);
+
+        // The name may hold spaces and parentheses.
+        let stat = |state: &str, user: u32| {
+            format!("12 (a) b (c) {state} 1 1 1 0 -1 4194304 9 0 0 0 {user} 5 0 0 20 0 9 0 77 1 1")
+        };
+        let work = |state: &str, user| Work::parse(&stat(state, user)).unwrap();
+        assert_eq!(
+            work("S", 40),
+            Work {
+                ticks: 45,
+                busy: false
+            }
+        );
+        assert!(work("R", 40).busy && work("D", 40).busy);
+        assert_eq!(Work::parse("gone"), None);
+
+        let at = |works: &[(u32, Work)]| works.iter().copied().collect::<BTreeMap<_, _>>();
+        let before = at(&[(11, work("S", 40))]);
+        let window = Duration::from_millis(600);
+        assert!(caught_up(&before, &at(&[(11, work("S", 46))]), window));
+        assert!(!caught_up(&before, &at(&[(11, work("S", 47))]), window));
+        assert!(!caught_up(&before, &at(&[(11, work("D", 40))]), window));
+        // A process that has just started, such as a web view's, has yet to draw.
+        let joined = at(&[(11, work("S", 40)), (13, work("S", 1))]);
+        assert!(!caught_up(&before, &joined, window));
     }
 }
