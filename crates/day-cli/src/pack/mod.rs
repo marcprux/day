@@ -124,6 +124,12 @@ pub fn run(
     target: &'static Target,
     opts: &PackOptions,
 ) -> Result<PackOutcome, PackError> {
+    if target.experimental_here() {
+        return Err(PackError::Other(format!(
+            "pack for {} needs a {} host; this one builds it for development only",
+            target.name, target.host
+        )));
+    }
     let start = std::time::Instant::now();
     let defaults = default_formats(target)?;
     let available: Vec<&str> = defaults

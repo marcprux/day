@@ -330,10 +330,13 @@ fn appkit_group() -> Group {
 }
 
 fn uikit_group() -> Group {
+    if cfg!(target_os = "linux") {
+        return uikit_linux_group();
+    }
     Group {
         id: "uikit",
         label: "iOS · UIKit",
-        hosts: &["macos"],
+        hosts: &["macos", "linux"],
         probes: vec![
             xcode_probe(),
             Probe::new(
@@ -403,8 +406,64 @@ fn uikit_group() -> Group {
                 target `rustup target add aarch64-apple-ios-sim`, and a booted simulator to launch\n\
                 (`xcrun simctl boot <device>`). Capturing in a chosen ORIENTATION additionally\n\
                 needs CoreDevice simulator support, installed by Xcode 27+, so `devicectl` can drive\n\
-                simulators — the macOS version does not affect it. iOS builds only on a macOS\n\
-                host.",
+                simulators — the macOS version does not affect it. Building on Linux, through\n\
+                x86Sim, is an experiment that covers simulators only.",
+    }
+}
+
+/// iOS on Linux, where x86Sim stands in for Xcode (simulator.rs).
+fn uikit_linux_group() -> Group {
+    let x86sim = crate::simulator::find_x86sim();
+    let tools = crate::simulator::Toolchain::find();
+    let booted = crate::mobile::booted_sims();
+    Group {
+        id: "uikit",
+        label: "iOS · UIKit (x86Sim, experimental)",
+        hosts: &["macos", "linux"],
+        probes: vec![
+            Probe::new(
+                "x86sim",
+                x86sim.and_then(|bin| run_line(&bin.to_string_lossy(), &["--version"])),
+                "install x86Sim from https://github.com/x86sim/x86sim and put it on PATH or in \
+                 ~/.local/bin",
+            ),
+            Probe::new(
+                "x86sim-dev",
+                tools.as_ref().map(|t| t.path()[1].display().to_string()),
+                "install its app toolchain: `x86sim dev setup`",
+            ),
+            Probe::new(
+                "ios-sdk",
+                tools
+                    .and_then(|t| t.sdk())
+                    .map(|sdk| sdk.display().to_string()),
+                "give it the iOS SDK from an Xcode 27 download: `x86sim dev setup sdk --xip \
+                 Xcode.xip`",
+            ),
+            Probe::new(
+                "rust-ios-sim",
+                have_rust_target("aarch64-apple-ios-sim"),
+                "rustup target add aarch64-apple-ios-sim",
+            ),
+            Probe::new(
+                "simulator",
+                booted.first().map(|udid| format!("{udid} booted")),
+                "boot a simulator: `day devices list -t ios-uikit`, then `day devices boot -t \
+                 ios-uikit <id> --wait`",
+            )
+            .need(Need::Launch),
+        ],
+        setup: "iOS on Linux is an experiment: x86Sim runs Apple's simulator runtimes on an x86-64\n\
+                machine and stands in for Xcode. It builds, launches, scripts and tests an app on\n\
+                simulators. Physical devices, `day pack` and store uploads need a macOS host.\n\
+                  • x86Sim, then `x86sim check` for what this machine lacks. On Ubuntu that\n\
+                    includes `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`,\n\
+                    which a reboot resets\n\
+                  • a runtime and a device: `x86sim runtime list`, `x86sim runtime fetch <build>`,\n\
+                    `x86sim device create --model \"iPhone 17 Pro\" <name>` (about 45 GB free)\n\
+                  • `x86sim dev setup`, then `x86sim dev setup sdk --xip Xcode.xip`\n\
+                Apple licenses Xcode's SDK and the simulator runtimes for use on Apple computers;\n\
+                check that its terms suit you.",
     }
 }
 
@@ -1344,6 +1403,15 @@ pub fn run(
                 eprintln!(
                     "{BOLD}{}{BOLD:#}  {DIM}n/a — builds on {:?}{DIM:#}",
                     g.label, g.hosts
+                );
+                continue;
+            }
+            // An experiment nobody here has started is a line, not a list of warnings.
+            if g.id == "uikit" && host == "linux" && crate::simulator::find_x86sim().is_none() {
+                eprintln!(
+                    "{BOLD}{}{BOLD:#}  {DIM}not set up — `day doctor --toolkit uikit` lists the \
+                     steps{DIM:#}",
+                    g.label
                 );
                 continue;
             }
