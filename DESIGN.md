@@ -7939,15 +7939,17 @@ makes whatever is missing:
   (`trim-runtime.py`), so that the caches fit a repository's 10 GB;
 - an iPhone and an iPad that have booted once, and the profiles x86Sim translates the runtime's
   code from ahead of a boot. Each job makes that translation itself, since it fits one CPU model
-  and hosted runners have several;
-- the shaders Mesa compiles while an app draws, one set for each suite and CPU model. Without them
-  the first popover alone holds an app's main thread for several seconds.
+  and hosted runners have several.
+
+A full `ci.yml` run writes more than that limit, and GitHub evicts the entries used longest ago.
+A lookup counts as a use, so the run looks these up again after its compile jobs and at its end.
 
 One job builds the Showcase, and the script jobs run that build without a toolchain.
 
 x86Sim draws on the CPU, behind the app, so a capture first waits until the processes that draw
 have nothing left to do (`Driver::settle`). The script jobs also fail on a capture with too few
-colors to be a page, because a black screen passes every step.
+colors to be a page, because a black screen passes every step. The conformance job opens the
+first popovers before the suite: compiling the shaders that draw one can outlast a test step.
 
 CI knowledge banked in the workflows from day one: JDK pinning, rustup toolchains for
 cross-std, `--locked` everywhere, emulator boot polling, screenshot content validation

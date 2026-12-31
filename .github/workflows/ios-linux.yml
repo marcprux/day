@@ -226,10 +226,8 @@ jobs:
             .
             apps/conformance
       - uses: ./.github/actions/ios-linux
-        id: linux
         with:
           plan: ${{ needs.plan.outputs.keys }}
-          shaders: conformance
       - run: bash apps/conformance/generate.sh
       - name: Doctor
         run: '"$DAY_BIN" doctor --toolkit uikit'
@@ -240,10 +238,9 @@ jobs:
         run: >-
           "$DAY_BIN" devices boot --target ios-uikit --device "iPhone * Pro Max" --os "iOS 27"
           --orientation portrait --wait --headless
-      # A popover's shaders take a CPU several seconds to compile, and a test step has five. On a
-      # CPU these tests have not passed on yet, draw them once before the tests that count.
-      - name: Compile the popovers' shaders
-        if: steps.linux.outputs.shaders != 'true'
+      # The first popover makes the runner compile the shaders that draw it, which can take longer
+      # than the five seconds a test step has. Open some before the tests that count.
+      - name: Open the first popovers
         working-directory: apps/conformance
         run: |
           "$DAY_BIN" test --target ios-uikit --skip-build --shots never --env DAY_TEST_FAST=1 \
@@ -345,7 +342,6 @@ jobs:
         with:
           plan: ${{ needs.plan.outputs.keys }}
           build: "false"
-          shaders: showcase-${{ matrix.device.slug }}
       - uses: actions/download-artifact@v8
         with:
           name: ios-linux-showcase-app
