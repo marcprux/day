@@ -1,8 +1,12 @@
 # Copyright © The Daybrite Project
 # SPDX-License-Identifier: MPL-2.0
 #
-# ios-uikit on a Linux host (experimental, DESIGN.md §17.4 and §20). This first version only
-# reports what the hosted runners offer, so the provisioning can be sized for them.
+# The ios-uikit legs of ci.yml on a Linux host (experimental, DESIGN.md §17.4 and §20): the
+# same checks, with x86Sim in place of Xcode and the iOS Simulator.
+#
+# `plan` looks for the provisioning caches; `xcode`, `sdk` and `runtime` make the missing ones.
+# The only macOS job is `xcode`: Apple's SDK comes from the runner image's own Xcode, once, and
+# reaches Linux through the Actions cache. When the caches are there no Mac is involved.
 name: ios-linux
 
 on:
@@ -18,40 +22,364 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  X86SIM_VERSION: "0.18.0"
-  RUNTIME_BUILD: 24B8117
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  linux:
+  plan:
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    outputs:
+      xcode-key: ${{ steps.keys.outputs.xcode-key }}
+      dev-key: ${{ steps.keys.outputs.dev-key }}
+      dev-path: ${{ steps.keys.outputs.dev-path }}
+      parts-key: ${{ steps.keys.outputs.parts-key }}
+      parts-path: ${{ steps.keys.outputs.parts-path }}
+      runtime-key: ${{ steps.keys.outputs.runtime-key }}
+      runtime-path: ${{ steps.keys.outputs.runtime-path }}
+      devices-key: ${{ steps.keys.outputs.devices-key }}
+      devices-path: ${{ steps.keys.outputs.devices-path }}
+      xcode: ${{ steps.xcode.outputs.cache-hit }}
+      sdk: ${{ steps.dev.outputs.cache-hit == 'true' && steps.parts.outputs.cache-hit == 'true' }}
+      runtime: ${{ steps.runtime.outputs.cache-hit }}
+      devices: ${{ steps.devices.outputs.cache-hit }}
+      showcase: ${{ steps.showcase.outputs.commit }}
     steps:
-      - name: Host
+      - uses: actions/checkout@v7
+      - id: keys
+        run: scripts/ci/ios-linux/provision.sh keys | tee -a "$GITHUB_OUTPUT"
+      - id: xcode
+        uses: actions/cache/restore@v6
+        with: { path: xcode-parts.tar.zst, key: "${{ steps.keys.outputs.xcode-key }}", lookup-only: true }
+      - id: dev
+        uses: actions/cache/restore@v6
+        with: { path: "${{ steps.keys.outputs.dev-path }}", key: "${{ steps.keys.outputs.dev-key }}", lookup-only: true }
+      - id: parts
+        uses: actions/cache/restore@v6
+        with: { path: "${{ steps.keys.outputs.parts-path }}", key: "${{ steps.keys.outputs.parts-key }}", lookup-only: true }
+      - id: runtime
+        uses: actions/cache/restore@v6
+        with: { path: "${{ steps.keys.outputs.runtime-path }}", key: "${{ steps.keys.outputs.runtime-key }}", lookup-only: true }
+      - id: devices
+        uses: actions/cache/restore@v6
+        with: { path: "${{ steps.keys.outputs.devices-path }}", key: "${{ steps.keys.outputs.devices-key }}", lookup-only: true }
+      # One Showcase revision for the whole run, as in ci.yml.
+      - id: showcase
+        env:
+          REF: ${{ vars.DAY_SHOWCASE_REF || 'main' }}
         run: |
-          uname -a; nproc; lscpu | grep -E 'Model name|Flags' | cut -c1-2000; free -g; df -hT; lsblk; id
-          sudo sysctl kernel.apparmor_restrict_unprivileged_userns vm.max_map_count kernel.perf_event_paranoid
-          ls -la /mnt; systemctl --user status 2>&1 | head -3; ls -la /dev/kvm /dev/dri 2>&1
-          for t in jq zstd clang curl openssl 7z ffmpeg tesseract rsvg-convert xvfb-run rustup cargo python3 unzip; do printf '%s: ' "$t"; command -v "$t" || echo missing; done
-          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
-          unshare -r -m -p -f --mount-proc true && echo "user namespaces: ok"
-      - name: x86Sim
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSL -o x.AppImage "https://github.com/x86sim/x86sim/releases/download/v$X86SIM_VERSION/x86sim-$X86SIM_VERSION-x86_64.AppImage"
-          echo "64bc07a8d1a887876b0814e8fee9350ed1f80aa4d06b5284c179dc64f74247bc  x.AppImage" | sha256sum -c -
-          chmod +x x.AppImage; time ./x.AppImage --appimage-extract >/dev/null; du -sh squashfs-root; ls squashfs-root squashfs-root/usr
-          ./squashfs-root/AppRun x86sim version || true
-          ./squashfs-root/AppRun x86sim check || true
-          url="$(./squashfs-root/AppRun x86sim runtime url "$RUNTIME_BUILD" | grep -oE 'https?://[^ ]+' | head -1)"
-          curl -fsSL -r 0-1073741823 -o /dev/null -w 'Apple CDN: %{size_download} bytes, %{speed_download} B/s\n' "$url"
-      - name: Disk speed
-        run: |
-          for d in "$HOME" /mnt; do sudo dd if=/dev/zero of="$d/dd.bin" bs=1M count=4096 oflag=direct 2>&1 | tail -1; sudo rm -f "$d/dd.bin"; done
-  macos:
+          commit="$(git ls-remote https://github.com/daybrite/Day-Showcase.git "$REF" | head -1 | cut -f1)"
+          [ -n "$commit" ] || { echo "::error::Day-Showcase has no $REF"; exit 1; }
+          echo "commit=$commit" | tee -a "$GITHUB_OUTPUT"
+
+  # ---- provisioning, on a cache miss ----
+
+  xcode:
+    name: Xcode's SDK parts (macOS)
+    needs: plan
+    if: needs.plan.outputs.sdk != 'true' && needs.plan.outputs.xcode != 'true'
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - name: Xcode
+      - uses: actions/checkout@v7
+      - run: scripts/ci/ios-linux/provision.sh xcode-parts xcode-parts.tar.zst
+      - uses: actions/cache/save@v6
+        with:
+          path: xcode-parts.tar.zst
+          key: ${{ needs.plan.outputs.xcode-key }}
+
+  sdk:
+    name: Swift and the iOS SDK
+    needs: [plan, xcode]
+    if: ${{ !failure() && !cancelled() && needs.plan.outputs.sdk != 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: xcode-parts.tar.zst
+          key: ${{ needs.plan.outputs.xcode-key }}
+          fail-on-cache-miss: true
+      - run: >-
+          scripts/ci/ios-linux/provision.sh host
+          libimobiledevice-dev libssl-dev liblzma-dev pkg-config python3-venv zip
+      - run: scripts/ci/ios-linux/provision.sh dev xcode-parts.tar.zst
+      - uses: actions/cache/save@v6
+        with:
+          path: ${{ needs.plan.outputs.parts-path }}
+          key: ${{ needs.plan.outputs.parts-key }}
+      - uses: actions/cache/save@v6
+        with:
+          path: ${{ needs.plan.outputs.dev-path }}
+          key: ${{ needs.plan.outputs.dev-key }}
+
+  runtime:
+    name: iOS runtime and devices
+    needs: plan
+    if: needs.plan.outputs.runtime != 'true' || needs.plan.outputs.devices != 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/ci/ios-linux/provision.sh host
+      - id: runtime
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ needs.plan.outputs.runtime-path }}
+          key: ${{ needs.plan.outputs.runtime-key }}
+      - if: steps.runtime.outputs.cache-hit != 'true'
+        run: scripts/ci/ios-linux/provision.sh runtime
+      # Saved before a device boots: a boot writes into the runtime's folder.
+      - if: steps.runtime.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ needs.plan.outputs.runtime-path }}
+          key: ${{ needs.plan.outputs.runtime-key }}
+      - run: scripts/ci/ios-linux/provision.sh devices
+      - uses: actions/cache/save@v6
+        with:
+          path: ${{ needs.plan.outputs.devices-path }}
+          key: ${{ needs.plan.outputs.devices-key }}
+
+  # ---- the day CLI ----
+
+  cli:
+    name: day (ubuntu-26.04)
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release -p day-cli
+      - uses: actions/upload-artifact@v7
+        with:
+          name: day-ios-linux
+          path: target/release/day
+          if-no-files-found: error
+
+  cli-test:
+    name: day-cli tests
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked -p day-cli --all-targets -- -D warnings
+      - run: cargo test --locked -p day-cli
+
+  # ---- ci.yml's ios-uikit legs ----
+
+  toolkit:
+    name: toolkit (uikit)
+    needs: [plan, sdk, cli]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/ios-linux
+        with:
+          plan: ${{ toJSON(needs.plan.outputs) }}
+          simulator: "false"
+      - name: The iOS cross-compile environment, for a bare cargo
+        run: scripts/ci/ios-linux/provision.sh cargo-env | tee -a "$GITHUB_ENV"
+      - uses: ./.github/actions/showcase
+        with:
+          ref: ${{ needs.plan.outputs.showcase }}
+          day-bin: ${{ env.DAY_BIN }}
+      - name: Clippy (uikit backend)
+        working-directory: showcase-src
+        run: cargo clippy --target aarch64-apple-ios-sim --lib --no-default-features --features uikit
+      - name: Clippy (uikit backend crates)
+        run: scripts/ci/toolkit-clippy.sh uikit
+      - name: Scaffold check (ios-uikit)
         run: |
-          sw_vers; ls -ld /Applications/Xcode*; df -h /; command -v zstd; zstd --version; nproc 2>/dev/null || sysctl -n hw.ncpu
-          for x in /Applications/Xcode_27.3*.app; do echo "$x"; plutil -extract ProductBuildVersion raw "$x/Contents/version.plist"; ls "$x/Contents/Developer/Platforms" "$x/Contents/Resources/Packages"; done
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/Day Project Root"
+          mkdir -p "$WORK" && cd "$WORK"
+          export CARGO_TARGET_DIR="$WORK/scratch-target"
+          target=(--target aarch64-apple-ios-sim)
+          "$DAY_BIN" new piece scratch-piece --toolkits uikit --local "$GITHUB_WORKSPACE"
+          "$DAY_BIN" new part  scratch-part  --local "$GITHUB_WORKSPACE"
+          "$DAY_BIN" new app   scratch-app   --toolkit ios-uikit --appid com.example.scratchapp --local "$GITHUB_WORKSPACE"
+          ( cd scratch-piece && cargo build --features uikit "${target[@]}" )
+          ( cd scratch-piece/demo && cargo build --lib --no-default-features --features uikit "${target[@]}" )
+          ( cd scratch-part  && cargo build "${target[@]}" )
+          ( cd scratch-app   && cargo build --lib --no-default-features --features uikit "${target[@]}" )
+          "$DAY_BIN" new app remote-check --toolkit ios-uikit --no-input >/dev/null
+          grep -q '^day = { package = "day-app", version = "' remote-check/Cargo.toml
+
+  scaffold:
+    name: day-ios-uikit
+    needs: [plan, sdk, cli]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/ios-linux
+        with:
+          plan: ${{ toJSON(needs.plan.outputs) }}
+          simulator: "false"
+      - run: scripts/ci/scaffold-check.sh "$DAY_BIN" ios-uikit
+
+  conformance:
+    needs: [plan, sdk, runtime, cli]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            apps/conformance
+      - uses: ./.github/actions/ios-linux
+        with:
+          plan: ${{ toJSON(needs.plan.outputs) }}
+      - run: bash apps/conformance/generate.sh
+      - name: Doctor
+        run: '"$DAY_BIN" doctor --toolkit uikit'
+      - name: Build
+        working-directory: apps/conformance
+        run: '"$DAY_BIN" build --target ios-uikit'
+      - name: Boot the simulator
+        run: >-
+          "$DAY_BIN" devices boot --target ios-uikit --device "iPhone * Pro Max" --os "iOS 27"
+          --orientation portrait --wait --headless
+      - name: Run the conformance suite
+        working-directory: apps/conformance
+        run: >-
+          "$DAY_BIN" launch --target ios-uikit --skip-build --script dayscript/conformance.yaml
+          --device-slug iphone --env DAY_TEST_FAST=1
+      - name: Hold the results against the declared matrix
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cd apps/conformance/build/day/screenshots
+          mapfile -t files < <(find ios-uikit -name conformance.json | sort)
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::the run left no conformance.json"; exit 1; }
+          jq -n '[inputs | {(input_filename | sub("/conformance.json$"; "")): .}] | add' "${files[@]}" > "$GITHUB_WORKSPACE/out/conformance.json"
+          cd "$GITHUB_WORKSPACE"
+          jq -r 'to_entries[] | "\(.key): \([.value.tests | to_entries[] | .value.verdict] | group_by(.) | map("\(length) \(.[0])") | join(", "))"' out/conformance.json
+          python3 scripts/ci/conformance-claims.py out/conformance.json --out out/verified-matrix.md
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: conformance-ios-linux
+          path: |
+            out/
+            apps/conformance/build/day/screenshots/
+            apps/conformance/build/day/reports/
+          if-no-files-found: warn
+
+  showcase-build:
+    name: showcase (build)
+    needs: [plan, sdk, cli]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - uses: ./.github/actions/ios-linux
+        with:
+          plan: ${{ toJSON(needs.plan.outputs) }}
+          simulator: "false"
+      - uses: ./.github/actions/showcase
+        with:
+          ref: ${{ needs.plan.outputs.showcase }}
+          day-bin: ${{ env.DAY_BIN }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: showcase-src
+      - name: Lint
+        working-directory: showcase-src
+        run: '"$DAY_BIN" lint'
+      - name: Build
+        working-directory: showcase-src
+        run: '"$DAY_BIN" build --target ios-uikit'
+      # The app and its project, without what only a compile reads: the walkthrough jobs need
+      # no Swift toolchain and no Rust build.
+      - name: Pack the built project for the walkthrough jobs
+        run: |
+          du -sh showcase-src/build/day/* | sort -h
+          tar --exclude=showcase-src/target --exclude=showcase-src/.git \
+            --exclude='showcase-src/build/day/cargo' \
+            --exclude='showcase-src/build/day/ios-uikit/*/day' --exclude='*.o' --exclude='*.swiftmodule' \
+            -cf - showcase-src | zstd -T0 -3 -q -o showcase-app.tar.zst
+          ls -lh showcase-app.tar.zst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: showcase-app
+          path: showcase-app.tar.zst
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  showcase:
+    name: showcase (${{ matrix.device.slug }}, ${{ matrix.locale }})
+    needs: [plan, runtime, cli, showcase-build]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        device:
+          - { slug: iphone, name: "iPhone * Pro Max", orientation: portrait }
+          - { slug: ipad, name: "iPad Pro 13-inch", orientation: landscape }
+        locale: [en, fr, ar, zh-CN]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/ios-linux
+        with:
+          plan: ${{ toJSON(needs.plan.outputs) }}
+          build: "false"
+      - uses: actions/download-artifact@v8
+        with:
+          name: showcase-app
+      - run: zstd -dc showcase-app.tar.zst | tar -xf - && rm showcase-app.tar.zst
+      - name: Boot the simulator
+        run: >-
+          "$DAY_BIN" devices boot --target ios-uikit --device "${{ matrix.device.name }}" --os "iOS 27"
+          --orientation ${{ matrix.device.orientation }} --wait --headless
+      - name: Run the dayscripts
+        working-directory: showcase-src
+        run: |
+          set -euo pipefail
+          for script in dayscript/walkthrough.yaml dayscript/speech.yaml; do
+            "$DAY_BIN" launch --target ios-uikit --skip-build --script "$script" \
+              --themes "light dark" --locales "${{ matrix.locale }}" \
+              --device-slug "${{ matrix.device.slug }}" --env DAY_TEST_FAST=1
+          done
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: showcase-ios-linux-${{ matrix.device.slug }}-${{ matrix.locale }}
+          path: |
+            showcase-src/build/day/screenshots/
+            showcase-src/build/day/reports/
+          if-no-files-found: warn
