@@ -694,7 +694,8 @@ mod tests {
             let found = env.iter().find(|(name, _)| name == k);
             found.map(|(_, v)| v.to_string_lossy().into_owned())
         };
-        let cc = root.join("shims/rust/aarch64-apple-ios-sim-cc");
+        // Joined as the code joins it: Windows keeps the separators of each part.
+        let cc = root.join("shims/rust").join("aarch64-apple-ios-sim-cc");
         let cc = Some(cc.to_string_lossy().into_owned());
         assert_eq!(get("CARGO_TARGET_AARCH64_APPLE_IOS_SIM_LINKER"), cc);
         assert_eq!(get("CC_aarch64_apple_ios_sim"), cc);
