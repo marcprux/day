@@ -66,6 +66,8 @@ dev-path<<END
 ~/.local/bin/rcodesign
 ~/.config/omarchy-apple-dev
 ~/.config/swiftpm/swift-sdks
+~/.cache/omarchy-apple-dev/actool-build
+~/.cache/xtool
 END
 parts-path<<END
 ~/.local/share/x86sim/applesim
@@ -153,7 +155,13 @@ dev() {
     rm -rf "$sdk/Developer/Platforms/$platform.platform"
   done
   rm -rf "$source"
-  du -shc "$HOME/.local/share/x86sim-dev"/* "$sdk" "$HOME/.local/share/omarchy-apple-dev"/* \
+  # Of the setup's own work folders, a build reads `actool` and the SDK's version stamp.
+  local work="$HOME/.cache/omarchy-apple-dev"
+  cp -L "$work/actool-build/release/actool" "$HOME/actool"
+  rm -rf "$work" "$HOME/.cache/xtool"/*.xtoolsdk
+  mkdir -p "$work/actool-build/release"
+  mv "$HOME/actool" "$work/actool-build/release/actool"
+  du -shc "$work" "$HOME/.cache/xtool" "$HOME/.local/share/x86sim-dev"/* "$sdk" "$HOME/.local/share/omarchy-apple-dev"/* \
     "$HOME/.local/lib/omarchy-apple-dev" "$data/applesim" "$data/xcrt"
 }
 
