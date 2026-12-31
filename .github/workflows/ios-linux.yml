@@ -76,6 +76,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
+      # GitHub cancels a job that no machine takes, and a cancelled job does not stop this one.
+      - if: needs.xcode.result == 'cancelled'
+        run: |
+          echo "::error::No macOS runner took the job that copies the SDK out of Xcode. Rerun the failed jobs."
+          exit 1
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
         with:
