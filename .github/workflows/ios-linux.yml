@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # The ios-uikit legs of ci.yml on a Linux host (experimental, DESIGN.md §17.4 and §20): the
-# same checks, with x86Sim in place of Xcode and the iOS Simulator.
+# same checks, with x86Sim in place of Xcode and the iOS Simulator. ci.yml calls it beside the
+# macOS jobs, which it waits for none of; run it by hand for these legs alone.
 #
 # `plan` looks for the provisioning caches; `xcode`, `sdk` and `runtime` make the missing ones.
 # The only macOS job is `xcode`: Apple's SDK comes from the runner image's own Xcode, once, and
@@ -10,16 +11,16 @@
 name: ios-linux
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      showcase-ref:
+        description: The Day-Showcase commit to build. The default is DAY_SHOWCASE_REF's, or main's.
+        type: string
+        default: ""
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ios-linux-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -68,9 +69,10 @@ jobs:
       # One Showcase revision for the whole run, as in ci.yml.
       - id: showcase
         env:
+          COMMIT: ${{ inputs.showcase-ref }}
           REF: ${{ vars.DAY_SHOWCASE_REF || 'main' }}
         run: |
-          commit="$(git ls-remote https://github.com/daybrite/Day-Showcase.git "$REF" | head -1 | cut -f1)"
+          commit="${COMMIT:-$(git ls-remote https://github.com/daybrite/Day-Showcase.git "$REF" | head -1 | cut -f1)}"
           [ -n "$commit" ] || { echo "::error::Day-Showcase has no $REF"; exit 1; }
           echo "commit=$commit" | tee -a "$GITHUB_OUTPUT"
 
@@ -156,22 +158,9 @@ jobs:
       - run: cargo build --locked --release -p day-cli
       - uses: actions/upload-artifact@v7
         with:
-          name: day-ios-linux
+          name: ios-linux-day
           path: target/release/day
           if-no-files-found: error
-
-  cli-test:
-    name: day-cli tests
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked -p day-cli --all-targets -- -D warnings
-      - run: cargo test --locked -p day-cli
 
   # ---- ci.yml's ios-uikit legs ----
 
@@ -297,11 +286,11 @@ jobs:
       - uses: ./.github/actions/ios-linux-logs
         if: failure()
         with:
-          name: x86sim-logs-conformance
+          name: ios-linux-logs-conformance
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: conformance-ios-linux
+          name: ios-linux-conformance
           path: |
             out/
             apps/conformance/build/day/screenshots/
@@ -349,7 +338,7 @@ jobs:
           ls -lh showcase-app.tar.zst
       - uses: actions/upload-artifact@v7
         with:
-          name: showcase-app
+          name: ios-linux-showcase-app
           path: showcase-app.tar.zst
           compression-level: 0
           retention-days: 3
@@ -377,7 +366,7 @@ jobs:
           shaders: showcase-${{ matrix.device.slug }}
       - uses: actions/download-artifact@v8
         with:
-          name: showcase-app
+          name: ios-linux-showcase-app
       - run: zstd -dc showcase-app.tar.zst | tar -xf - && rm showcase-app.tar.zst
       - name: Boot the simulator
         run: >-
@@ -405,11 +394,11 @@ jobs:
       - uses: ./.github/actions/ios-linux-logs
         if: failure()
         with:
-          name: x86sim-logs-${{ matrix.device.slug }}-${{ matrix.locale }}
+          name: ios-linux-logs-${{ matrix.device.slug }}-${{ matrix.locale }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: showcase-ios-linux-${{ matrix.device.slug }}-${{ matrix.locale }}
+          name: ios-linux-showcase-${{ matrix.device.slug }}-${{ matrix.locale }}
           path: |
             showcase-src/build/day/screenshots/
             showcase-src/build/day/reports/

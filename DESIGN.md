@@ -7926,8 +7926,8 @@ The `day new` scaffolds do not include it
    archived overhaul workspace. The [documentation migration record](docs/history/documentation-overhaul.md)
    preserves the accepted content structure and review limits.
 
-**ios-uikit on a Linux runner (experimental, 2026-12).** `.github/workflows/ios-linux.yml` runs the
-`ios-uikit` legs of `ci.yml` on `ubuntu-26.04` through x86Sim: the toolkit checks, the scaffold
+**ios-uikit on a Linux runner (experimental, 2026-12).** `.github/workflows/ios-linux.yml`, which
+`ci.yml` calls beside its macOS jobs, runs the `ios-uikit` legs again on `ubuntu-26.04` through x86Sim: the toolkit checks, the scaffold
 check with its pack and rebuild, the conformance suite with its claims check, and the Showcase's
 scripts on an iPhone and an iPad in both themes and four locales. `scripts/ci/ios-linux/provision.sh`
 sets a runner up and pins every version. What it provisions comes from the Actions cache, and a job

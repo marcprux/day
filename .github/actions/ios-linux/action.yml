@@ -78,7 +78,7 @@ runs:
         restore-keys: ${{ steps.shaders.outputs.key }}-
     - uses: actions/download-artifact@v8
       with:
-        name: day-ios-linux
+        name: ios-linux-day
         path: ${{ runner.temp }}/day-cli
     - name: Locate the day CLI (exports DAY_BIN)
       shell: bash

@@ -1605,6 +1605,44 @@ jobs:
           name: web-resource-regressions
           path: build/test-results/web-resources
 
+  # --- ios-uikit on Linux (experimental) ------------------------------------
+  # The `toolkit`, `day-ios-uikit`, `conformance` and `showcase` jobs of ios-uikit again, on Linux
+  # runners through x86Sim (DESIGN.md §17.4 and §20.1). It builds its own CLI and waits for no
+  # macOS job, and no job waits for it: the macOS ones stay the authority.
+  ios-linux:
+    name: ios-linux
+    needs: showcase-ref
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ios-linux.yml
+    with:
+      showcase-ref: ${{ needs.showcase-ref.outputs.sha }}
+
+  # What the run left in the Actions cache. GitHub evicts the entries unused for longest once a
+  # repository is over its limit, and ios-linux's are the largest and slowest to make again.
+  cache-report:
+    name: cache use
+    needs: [ios-linux, toolkit, conformance, showcase, macos, ios-uikit, linux, android-material, harmony-arkui, windows-winui, web-dom, website, publishable, clippy, element-ids, conformance-registry]
+    if: ${{ !cancelled() && !inputs.website-only && github.event_name != 'repository_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -rs '
+            def mb: . / 1e6 | floor;
+            "\(map(.size_in_bytes) | add // 0 | mb) MB in \(length) entries, "
+              + "\(map(select(.key | startswith("ios-linux")).size_in_bytes) | add // 0 | mb) MB of it for ios-linux.",
+            "", "| MB | Last used | Key |", "|---:|---|---|",
+            (sort_by(-.size_in_bytes)[] | "| \(.size_in_bytes | mb) | \(.last_accessed_at[0:16]) | `\(.key[0:80])` |")
+          ' | tee "$GITHUB_STEP_SUMMARY"
+
   # ---------------------------------------------------------------------------
   # website: daybrite.dev (DESIGN.md §20.1, step 6). Its own lane: it needs none of the framework
   # legs, and the website-only triggers (`gallery-published`, a `website-only` dispatch) run
